@@ -154,6 +154,10 @@ details .in-body{padding:10px}
   </div>
 </main>
 <div class="toast" id="toast" role="status"></div>
+<dialog id="askDlg" style="border:none;border-radius:14px;padding:22px 22px 16px;max-width:440px;width:calc(100% - 32px);box-shadow:0 12px 40px rgba(0,0,0,.25);background:var(--surface);color:var(--fg)">
+  <div id="askMsg" style="white-space:pre-wrap;line-height:1.6;margin-bottom:18px"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button" id="askNo">取消</button><button class="btn primary" type="button" id="askYes">確定</button></div>
+</dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js"></script>
 <script>
@@ -173,6 +177,16 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const fmt = (n) => (n < 0 ? "−" + Math.abs(n).toLocaleString() : n.toLocaleString());
 const fmt2 = (n) => (+n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const num = (v) => (v === "" || v == null || isNaN(+v) ? null : +v);
+// 網頁內的確認視窗（有些內建瀏覽器會自動把 window.confirm 按成「取消」）
+function ask(msg) {
+  const d = $("#askDlg"); $("#askMsg").textContent = msg;
+  return new Promise((res) => {
+    const done = (v) => { d.close(); res(v); };
+    $("#askYes").onclick = () => done(true); $("#askNo").onclick = () => done(false);
+    d.oncancel = (e) => { e.preventDefault(); done(false); };
+    d.showModal();
+  });
+}
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("show"), 1800); }
 
 /* theme */
@@ -519,17 +533,17 @@ async function renderLine() {
   $("#lnRefresh").onclick = async () => { busy(true); try { await loadLineStatus(false); } catch (e) { toast(e.message); } busy(false); renderLine(); };
   $("#lnCodes").onclick = async () => { busy(true); try { await loadLineStatus(true); toast("已產生綁定碼"); } catch (e) { toast(e.message); } busy(false); renderLine(); };
   $$("[data-regen]").forEach((b) => (b.onclick = async () => { const p = people().find((x) => x.id === b.dataset.regen); busy(true); try { await lineApi("/api/regen", { system: LINE_SYSTEM, id: p.id, name: p.name }); await loadLineStatus(false); } catch (e) { toast(e.message); } busy(false); renderLine(); }));
-  $$("[data-unbind]").forEach((b) => (b.onclick = async () => { const p = people().find((x) => x.id === b.dataset.unbind); if (!confirm(`確定解除 ${p.name} 的 LINE 綁定？之後要重新給他綁定碼。`)) return; busy(true); try { await lineApi("/api/unbind", { system: LINE_SYSTEM, id: p.id }); await loadLineStatus(false); } catch (e) { toast(e.message); } busy(false); renderLine(); }));
+  $$("[data-unbind]").forEach((b) => (b.onclick = async () => { const p = people().find((x) => x.id === b.dataset.unbind); if (!(await ask(`確定解除 ${p.name} 的 LINE 綁定？之後要重新給他綁定碼。`))) return; busy(true); try { await lineApi("/api/unbind", { system: LINE_SYSTEM, id: p.id }); await loadLineStatus(false); } catch (e) { toast(e.message); } busy(false); renderLine(); }));
   $$("[data-copy]").forEach((b) => (b.onclick = async () => { const p = people().find((x) => x.id === b.dataset.copy); const t = inviteText(p, st[p.id].code); try { await navigator.clipboard.writeText(t); toast("已複製，貼到 LINE 私訊給本人"); } catch (e) { prompt("複製下面文字：", t); } }));
   $$("[data-wregen]").forEach((b) => (b.onclick = async () => { const w = LINE_WATCHERS.find((x) => x.id === b.dataset.wregen); busy(true); try { await lineApi("/api/regen", { system: "_admin", id: w.id, name: w.name + "（管理者）" }); await loadLineStatus(false); } catch (e) { toast(e.message); } busy(false); renderLine(); }));
-  $$("[data-wunbind]").forEach((b) => (b.onclick = async () => { if (!confirm("確定解除這位管理者的通知綁定？")) return; busy(true); try { await lineApi("/api/unbind", { system: "_admin", id: b.dataset.wunbind }); await loadLineStatus(false); } catch (e) { toast(e.message); } busy(false); renderLine(); }));
+  $$("[data-wunbind]").forEach((b) => (b.onclick = async () => { if (!(await ask("確定解除這位管理者的通知綁定？"))) return; busy(true); try { await lineApi("/api/unbind", { system: "_admin", id: b.dataset.wunbind }); await loadLineStatus(false); } catch (e) { toast(e.message); } busy(false); renderLine(); }));
   $("#lnAll").onchange = (e) => $$("[data-pick]:not([disabled])").forEach((c) => (c.checked = e.target.checked));
   const picked = () => $$("[data-pick]:checked").map((c) => rows.find((r) => r.id === c.dataset.pick));
   $("#lnCheck").onclick = async () => { err(""); const list = picked().length ? picked() : rows; busy(true);
     try { const j = await lineApi("/api/validate", { messages: list.slice(0, 5).map(flexFor) }); toast(j.ok ? "卡片格式正確 ✓" : "格式有問題"); if (!j.ok) err(JSON.stringify(j.detail)); } catch (e) { err(e.message); } busy(false); };
   $("#lnPush").onclick = async () => { err(""); const list = picked(); if (!list.length) { toast("沒有勾選任何人"); return; }
     const again = list.filter((r) => pushed[r.id]);
-    if (!confirm(`要把 ${m} 月薪資單推播給 ${list.length} 人？\n${list.map((r) => r.name).join("、")}${again.length ? `\n\n⚠ 其中 ${again.map((r) => r.name).join("、")} 本月已經送過，會再收到一次。` : ""}`)) return;
+    if (!(await ask(`要把 ${m} 月薪資單推播給 ${list.length} 人？\n${list.map((r) => r.name).join("、")}${again.length ? `\n\n⚠ 其中 ${again.map((r) => r.name).join("、")} 本月已經送過，會再收到一次。` : ""}`))) return;
     busy(true);
     try {
       const bound = Object.fromEntries((L.status.people || []).map((x) => [x.id, x.bound]));
